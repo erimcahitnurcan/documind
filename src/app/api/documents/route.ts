@@ -1,0 +1,71 @@
+import { NextResponse, connection } from "next/server";
+import { randomUUID } from "node:crypto";
+import { getEnv } from "@/lib/env";
+import { createDocument, listDocuments } from "@/lib/documents";
+import { deleteFile, saveFile } from "@/lib/storage";
+import { isPdf, sanitizeFileName } from "@/lib/upload";
+
+// Extra room for multipart boundaries and headers around the file itself.
+const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+
+function errorResponse(status: number, message: string) {
+  return NextResponse.json({ error: message }, { status });
+}
+
+/** GET /api/documents — list uploaded documents (newest first). */
+export async function GET() {
+  await connection();
+  return NextResponse.json({ documents: listDocuments() });
+}
+
+/** POST /api/documents — upload one PDF as multipart/form-data (field "file"). */
+export async function POST(request: Request) {
+  const maxMb = getEnv().MAX_UPLOAD_MB;
+  const maxBytes = maxMb * 1024 * 1024;
+
+  // Reject obviously oversized requests before reading the body.
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > maxBytes + MULTIPART_OVERHEAD_BYTES) {
+    return errorResponse(413, `File is too large (max ${maxMb} MB)`);
+  }
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return errorResponse(400, "Expected multipart/form-data");
+  }
+
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    return errorResponse(400, 'Missing "file" field');
+  }
+  if (file.size === 0) {
+    return errorResponse(400, "File is empty");
+  }
+  if (file.size > maxBytes) {
+    return errorResponse(413, `File is too large (max ${maxMb} MB)`);
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!isPdf(bytes)) {
+    return errorResponse(415, "Only PDF files are allowed");
+  }
+
+  const id = randomUUID();
+  const storedName = await saveFile(id, bytes);
+
+  try {
+    const document = createDocument({
+      id,
+      originalName: sanitizeFileName(file.name),
+      storedName,
+      sizeBytes: file.size,
+    });
+    return NextResponse.json({ document }, { status: 201 });
+  } catch (error) {
+    // Keep disk and database consistent: remove the file if the insert failed.
+    await deleteFile(storedName);
+    throw error;
+  }
+}
