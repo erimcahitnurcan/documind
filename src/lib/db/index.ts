@@ -39,6 +39,21 @@ const MIGRATIONS: string[] = [
   )`,
   // 2: page count (NULL for documents uploaded before this migration)
   `ALTER TABLE documents ADD COLUMN page_count INTEGER`,
+  // 3: extracted text per page (used for summaries, chat and citations)
+  `CREATE TABLE IF NOT EXISTS document_pages (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    page_number INTEGER NOT NULL,
+    text        TEXT NOT NULL,
+    PRIMARY KEY (document_id, page_number)
+  )`,
+  // 4: cached AI summary (one per document; regenerating replaces it)
+  `CREATE TABLE IF NOT EXISTS document_summaries (
+    document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    provider    TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
 ];
 
 /** Applies pending migrations, each in its own transaction. */

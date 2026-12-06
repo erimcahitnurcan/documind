@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { DocumentSummary } from "@/components/DocumentSummary";
 import { PdfViewer } from "@/components/PdfViewer";
 
 export default function DocumentPage({ params }: PageProps<"/documents/[id]">) {
@@ -11,7 +12,10 @@ export default function DocumentPage({ params }: PageProps<"/documents/[id]">) {
       {/* params are only known at request time, so they are read inside Suspense. */}
       <Suspense fallback={<p className="text-sm text-gray-500">Loading…</p>}>
         {params.then(({ id }) => (
-          <PdfViewer id={id} />
+          <div className="space-y-6">
+            <DocumentSummary id={id} />
+            <PdfViewer id={id} />
+          </div>
         ))}
       </Suspense>
     </main>

@@ -4,14 +4,14 @@ Upload PDFs, preview them, get summaries, and chat with your documents —
 with page-level source citations. Works with the Claude API or fully local
 models via Ollama.
 
-> Status: 🚧 Phase 3 — PDF preview
+> Status: 🚧 Phase 4 — AI summaries
 
 ## Features
 
 - [x] Upload PDFs (validated by signature, size limit and a full PDF.js parse)
 - [x] Document library: list and delete uploaded PDFs, with page counts
 - [x] Document preview: page-by-page rendering with PDF.js
-- [ ] Summarization
+- [x] AI summaries with page references (Claude or local Ollama), cached per document
 - [ ] Chat with your PDF
 - [ ] RAG with page-level source citations
 
@@ -47,20 +47,38 @@ See [`.env.example`](.env.example). Secrets live only in `.env.local`,
 which is git-ignored. `ANTHROPIC_API_KEY` is required only when
 `AI_PROVIDER=claude`.
 
+### AI Providers
+Choose the provider with `AI_PROVIDER`:
+
+- **`ollama` (default):** free and local. Install [Ollama](https://ollama.com),
+  then `ollama pull llama3.1`. `OLLAMA_NUM_CTX` sets the context window
+  (default 8192 tokens); Ollama's own default is smaller and silently cuts off
+  long prompts. On a laptop without a strong GPU, summaries of long documents
+  can take several minutes and may hit the 5-minute timeout.
+- **`claude`:** set `ANTHROPIC_API_KEY` (from the
+  [Claude Console](https://console.anthropic.com)) and optionally
+  `ANTHROPIC_MODEL` (default `claude-opus-5-5`). API usage is billed.
+
+Documents too long for one request are split into parts: each part is
+summarized, then the notes are combined. Very long documents are rejected
+up front instead of being silently truncated.
+
 Uploaded files and the SQLite database are stored in `./data/` (git-ignored).
 Paths and the upload size limit are configurable via `DATABASE_PATH`,
 `UPLOAD_DIR` and `MAX_UPLOAD_MB`.
 
 ## API
 
-| Method   | Endpoint                   | Description                                         |
-| -------- | -------------------------- | --------------------------------------------------- |
-| `GET`    | `/api/health`              | Health check (non-secret config only)               |
-| `GET`    | `/api/documents`           | List documents, newest first (max. 100)             |
-| `POST`   | `/api/documents`           | Upload a PDF as `multipart/form-data`, field `file` |
-| `GET`    | `/api/documents/{id}`      | Metadata of one document (name, size, page count)   |
-| `GET`    | `/api/documents/{id}/file` | The PDF file itself (`inline`, `nosniff`)           |
-| `DELETE` | `/api/documents/{id}`      | Delete a document and its file                      |
+| Method   | Endpoint                      | Description                                         |
+| -------- | ----------------------------- | --------------------------------------------------- |
+| `GET`    | `/api/health`                 | Health check (non-secret config only)               |
+| `GET`    | `/api/documents`              | List documents, newest first (max. 100)             |
+| `POST`   | `/api/documents`              | Upload a PDF as `multipart/form-data`, field `file` |
+| `GET`    | `/api/documents/{id}`         | Metadata of one document (name, size, page count)   |
+| `GET`    | `/api/documents/{id}/file`    | The PDF file itself (`inline`, `nosniff`)           |
+| `DELETE` | `/api/documents/{id}`         | Delete a document and its file                      |
+| `GET`    | `/api/documents/{id}/summary` | Cached AI summary, or `null`                        |
+| `POST`   | `/api/documents/{id}/summary` | Generate (or regenerate) the AI summary             |
 
 Example upload:
 ```bash
@@ -83,7 +101,7 @@ curl -F "file=@my-document.pdf" http://localhost:3000/api/documents
 src/
 ├── app/
 │   ├── api/          # Backend route handlers (health, documents)
-│   ├── documents/    # Document preview page (/documents/{id})
+│   ├── documents/    # Document page: summary + preview (/documents/{id})
 │   └── page.tsx      # Document library page
 ├── components/       # UI components
 └── lib/
@@ -91,7 +109,11 @@ src/
     ├── documents.ts  # Document queries (parameterized SQL)
     ├── storage.ts    # File storage with path containment checks
     ├── upload.ts     # PDF signature check, file name sanitizing
-    ├── pdf.ts        # PDF parsing with PDF.js (page count)
+    ├── pdf.ts        # PDF parsing with PDF.js (page count, page text)
+    ├── document-text.ts # Stored page text, extracted on demand for old uploads
+    ├── ai/           # AIProvider interface: Claude (SDK) and Ollama (HTTP)
+    ├── summarize.ts  # Prompts and long-document splitting for summaries
+    ├── summaries.ts  # Summary cache queries
     └── env.ts        # Validated environment config
 ```
 
@@ -113,6 +135,14 @@ src/
   `Cache-Control: private`.
 - The preview renders pages to a canvas only (no annotation layer), so links
   and form actions inside a PDF cannot be triggered from DocuMind.
+- **AI / prompt injection:** PDF text is untrusted — a document can contain
+  instructions aimed at the model. The prompt marks the text as data, but the
+  real protection is in code: the model has no tools and no access to other
+  data, and its answer is displayed as plain text only (no HTML or Markdown,
+  so no links or remote images that could leak data). AI provider errors are
+  logged on the server; users only see safe, generic messages.
+- Only one summary per document can run at a time, and the number of AI calls
+  per summary is capped, to bound time and API cost.
 
 > ⚠️ **No authentication yet.** DocuMind currently runs as a local, single-user
 > app. Do not expose it to the internet: anyone who can reach it can upload,
