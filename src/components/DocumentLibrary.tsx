@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 
 type DocumentInfo = {
   id: string;
   originalName: string;
   sizeBytes: number;
+  pageCount: number | null;
   createdAt: string;
 };
 
@@ -112,8 +114,14 @@ export function DocumentLibrary() {
           {documents.map((doc) => (
             <li key={doc.id} className="flex items-center justify-between gap-4 p-4">
               <div className="min-w-0">
-                <p className="truncate font-medium">{doc.originalName}</p>
+                <Link
+                  href={`/documents/${doc.id}`}
+                  className="block truncate font-medium text-blue-700 hover:underline"
+                >
+                  {doc.originalName}
+                </Link>
                 <p className="text-sm text-gray-500">
+                  {doc.pageCount !== null && `${doc.pageCount} ${doc.pageCount === 1 ? "page" : "pages"} · `}
                   {formatSize(doc.sizeBytes)} · {new Date(doc.createdAt).toLocaleString()}
                 </p>
               </div>

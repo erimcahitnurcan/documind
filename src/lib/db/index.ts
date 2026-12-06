@@ -23,15 +23,32 @@ export function getDb(): Database.Database {
   return db;
 }
 
-/** Creates tables if they do not exist yet. Safe to run on every start. */
+/**
+ * Schema migrations, applied in order. Never edit an existing entry:
+ * add a new one at the end instead. The database stores how many have
+ * run in SQLite's built-in `user_version` field.
+ */
+const MIGRATIONS: string[] = [
+  // 1: documents table
+  `CREATE TABLE IF NOT EXISTS documents (
+    id            TEXT PRIMARY KEY,
+    original_name TEXT NOT NULL,
+    stored_name   TEXT NOT NULL UNIQUE,
+    size_bytes    INTEGER NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  )`,
+  // 2: page count (NULL for documents uploaded before this migration)
+  `ALTER TABLE documents ADD COLUMN page_count INTEGER`,
+];
+
+/** Applies pending migrations, each in its own transaction. */
 function migrate(database: Database.Database): void {
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS documents (
-      id            TEXT PRIMARY KEY,
-      original_name TEXT NOT NULL,
-      stored_name   TEXT NOT NULL UNIQUE,
-      size_bytes    INTEGER NOT NULL,
-      created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-  `);
+  const current = database.pragma("user_version", { simple: true }) as number;
+
+  for (let version = current; version < MIGRATIONS.length; version++) {
+    database.transaction(() => {
+      database.exec(MIGRATIONS[version]);
+      database.pragma(`user_version = ${version + 1}`);
+    })();
+  }
 }

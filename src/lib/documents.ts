@@ -1,11 +1,21 @@
 import "server-only";
+import { z } from "zod";
 import { getDb } from "@/lib/db";
+
+const documentIdSchema = z.uuid();
+
+/** Document ids are server-generated UUIDs; reject anything else early. */
+export function isValidDocumentId(id: string): boolean {
+  return documentIdSchema.safeParse(id).success;
+}
 
 /** Document metadata that is safe to send to the client. */
 export type DocumentInfo = {
   id: string;
   originalName: string;
   sizeBytes: number;
+  /** Null for documents uploaded before page counting was added. */
+  pageCount: number | null;
   createdAt: string;
 };
 
@@ -15,7 +25,7 @@ type DocumentRow = DocumentInfo & { storedName: string };
 const MAX_LIST_SIZE = 100;
 
 // Column aliases map snake_case columns to camelCase fields.
-const PUBLIC_COLUMNS = `id, original_name AS originalName, size_bytes AS sizeBytes, created_at AS createdAt`;
+const PUBLIC_COLUMNS = `id, original_name AS originalName, size_bytes AS sizeBytes, page_count AS pageCount, created_at AS createdAt`;
 
 export function listDocuments(limit = MAX_LIST_SIZE): DocumentInfo[] {
   const safeLimit = Math.min(Math.max(1, limit), MAX_LIST_SIZE);
@@ -35,11 +45,12 @@ export function createDocument(input: {
   originalName: string;
   storedName: string;
   sizeBytes: number;
+  pageCount: number;
 }): DocumentInfo {
   getDb()
     .prepare(
-      `INSERT INTO documents (id, original_name, stored_name, size_bytes)
-       VALUES (@id, @originalName, @storedName, @sizeBytes)`
+      `INSERT INTO documents (id, original_name, stored_name, size_bytes, page_count)
+       VALUES (@id, @originalName, @storedName, @sizeBytes, @pageCount)`
     )
     .run(input);
 
@@ -59,6 +70,7 @@ export function toDocumentInfo(row: DocumentRow): DocumentInfo {
     id: row.id,
     originalName: row.originalName,
     sizeBytes: row.sizeBytes,
+    pageCount: row.pageCount,
     createdAt: row.createdAt,
   };
 }
