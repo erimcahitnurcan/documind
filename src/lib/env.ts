@@ -14,11 +14,14 @@ const envSchema = z
 
     // Claude (Anthropic API)
     ANTHROPIC_API_KEY: z.string().trim().optional(),
-    ANTHROPIC_MODEL: z.string().trim().default("claude-sonnet-5-5"),
+    ANTHROPIC_MODEL: z.string().trim().min(1).default("claude-opus-5-5"),
 
     // Ollama (local models)
     OLLAMA_BASE_URL: z.url().default("http://localhost:11434"),
-    OLLAMA_MODEL: z.string().trim().default("llama3.1"),
+    OLLAMA_MODEL: z.string().trim().min(1).default("llama3.1"),
+    // Context window in tokens. Ollama's own default is small and silently
+    // cuts off long prompts, so set it explicitly. More context = more RAM.
+    OLLAMA_NUM_CTX: z.coerce.number().int().min(2048).max(131072).default(8192),
 
     // Storage
     DATABASE_PATH: z.string().trim().default("./data/documind.db"),
