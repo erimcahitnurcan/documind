@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { getEnv } from "@/lib/env";
 import { createDocument, listDocuments } from "@/lib/documents";
 import { deleteFile, saveFile } from "@/lib/storage";
+import { getPdfPageCount } from "@/lib/pdf";
 import { isPdf, sanitizeFileName } from "@/lib/upload";
 
 // Extra room for multipart boundaries and headers around the file itself.
@@ -52,6 +53,14 @@ export async function POST(request: Request) {
     return errorResponse(415, "Only PDF files are allowed");
   }
 
+  // The signature check is cheap; parsing proves the file is a readable PDF.
+  let pageCount: number;
+  try {
+    pageCount = await getPdfPageCount(bytes);
+  } catch {
+    return errorResponse(422, "The PDF could not be read (corrupt or encrypted?)");
+  }
+
   const id = randomUUID();
   const storedName = await saveFile(id, bytes);
 
@@ -61,6 +70,7 @@ export async function POST(request: Request) {
       originalName: sanitizeFileName(file.name),
       storedName,
       sizeBytes: file.size,
+      pageCount,
     });
     return NextResponse.json({ document }, { status: 201 });
   } catch (error) {

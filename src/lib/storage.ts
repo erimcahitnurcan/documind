@@ -32,6 +32,16 @@ export async function saveFile(id: string, data: Uint8Array): Promise<string> {
   return storedName;
 }
 
+/** Reads a stored file. Returns null if it does not exist on disk. */
+export async function readFile(storedName: string): Promise<Buffer | null> {
+  try {
+    return await fs.readFile(resolveStoredPath(storedName));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 export async function deleteFile(storedName: string): Promise<void> {
   await fs.rm(resolveStoredPath(storedName), { force: true });
 }

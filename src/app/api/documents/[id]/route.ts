@@ -1,9 +1,29 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
-import { deleteDocument, getDocumentRow } from "@/lib/documents";
+import {
+  deleteDocument,
+  getDocumentRow,
+  isValidDocumentId,
+  toDocumentInfo,
+} from "@/lib/documents";
 import { deleteFile } from "@/lib/storage";
 
-const idSchema = z.uuid();
+function errorResponse(status: number, message: string) {
+  return NextResponse.json({ error: message }, { status });
+}
+
+/** GET /api/documents/:id — metadata of one document. */
+export async function GET(
+  _request: Request,
+  ctx: RouteContext<"/api/documents/[id]">
+) {
+  const { id } = await ctx.params;
+  if (!isValidDocumentId(id)) return errorResponse(400, "Invalid document id");
+
+  const row = getDocumentRow(id);
+  if (!row) return errorResponse(404, "Document not found");
+
+  return NextResponse.json({ document: toDocumentInfo(row) });
+}
 
 /** DELETE /api/documents/:id — remove a document and its file. */
 export async function DELETE(
@@ -11,14 +31,10 @@ export async function DELETE(
   ctx: RouteContext<"/api/documents/[id]">
 ) {
   const { id } = await ctx.params;
-  if (!idSchema.safeParse(id).success) {
-    return NextResponse.json({ error: "Invalid document id" }, { status: 400 });
-  }
+  if (!isValidDocumentId(id)) return errorResponse(400, "Invalid document id");
 
   const row = getDocumentRow(id);
-  if (!row) {
-    return NextResponse.json({ error: "Document not found" }, { status: 404 });
-  }
+  if (!row) return errorResponse(404, "Document not found");
 
   deleteDocument(id);
   await deleteFile(row.storedName);
