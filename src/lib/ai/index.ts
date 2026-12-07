@@ -5,7 +5,7 @@ import { createOllamaProvider } from "@/lib/ai/ollama";
 import type { AIProvider } from "@/lib/ai/types";
 
 export { AIProviderError } from "@/lib/ai/types";
-export type { AIProvider, GenerateRequest } from "@/lib/ai/types";
+export type { AIProvider, ChatTurn, GenerateRequest } from "@/lib/ai/types";
 
 let provider: AIProvider | undefined;
 

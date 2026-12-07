@@ -54,6 +54,41 @@ const MIGRATIONS: string[] = [
     summary     TEXT NOT NULL,
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   )`,
+  // 5: full-text search index over page text (SQLite FTS5, BM25 ranking).
+  // It stores no copy of the text; triggers keep it in sync with
+  // document_pages, and 'rebuild' indexes pages that already exist.
+  // remove_diacritics lets "gunes" match "Güneş" and "grosse" match "große".
+  `CREATE VIRTUAL TABLE IF NOT EXISTS document_pages_fts USING fts5(
+     text,
+     content = 'document_pages',
+     content_rowid = 'rowid',
+     tokenize = 'unicode61 remove_diacritics 2'
+   );
+   CREATE TRIGGER IF NOT EXISTS document_pages_fts_insert AFTER INSERT ON document_pages BEGIN
+     INSERT INTO document_pages_fts (rowid, text) VALUES (new.rowid, new.text);
+   END;
+   CREATE TRIGGER IF NOT EXISTS document_pages_fts_delete AFTER DELETE ON document_pages BEGIN
+     INSERT INTO document_pages_fts (document_pages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+   END;
+   CREATE TRIGGER IF NOT EXISTS document_pages_fts_update AFTER UPDATE ON document_pages BEGIN
+     INSERT INTO document_pages_fts (document_pages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+     INSERT INTO document_pages_fts (rowid, text) VALUES (new.rowid, new.text);
+   END;
+   INSERT INTO document_pages_fts (document_pages_fts) VALUES ('rebuild');`,
+  // 6: chat history per document. citations is a JSON array of page numbers
+  // (assistant messages only) that were checked against the pages given to
+  // the model.
+  `CREATE TABLE IF NOT EXISTS chat_messages (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     role        TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+     content     TEXT NOT NULL,
+     citations   TEXT,
+     provider    TEXT,
+     model       TEXT,
+     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+   );
+   CREATE INDEX IF NOT EXISTS chat_messages_document ON chat_messages (document_id, id);`,
 ];
 
 /** Applies pending migrations, each in its own transaction. */

@@ -13,12 +13,22 @@ type DocumentInfo = {
  * Renders one page of a stored PDF at a time with pdf.js.
  * Only a canvas is drawn (no annotation/link layer), so links or scripts
  * inside the PDF cannot be triggered from the preview.
+ *
+ * The current page is controlled by the parent, so other components (like
+ * chat citations) can jump to a page.
  */
-export function PdfViewer({ id }: { id: string }) {
+export function PdfViewer({
+  id,
+  pageNumber,
+  onPageChange,
+}: {
+  id: string;
+  pageNumber: number;
+  onPageChange: (page: number) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [info, setInfo] = useState<DocumentInfo | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [pageNumber, setPageNumber] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
   // Load metadata and the PDF itself.
@@ -61,7 +71,7 @@ export function PdfViewer({ id }: { id: string }) {
 
   // Draw the current page whenever the document or page number changes.
   useEffect(() => {
-    if (!pdf || !canvasRef.current) return;
+    if (!pdf || !canvasRef.current || pageNumber < 1 || pageNumber > pdf.numPages) return;
     const canvas = canvasRef.current;
     let renderTask: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]> | null = null;
     let cancelled = false;
@@ -94,6 +104,13 @@ export function PdfViewer({ id }: { id: string }) {
 
   const pageCount = pdf?.numPages ?? info?.pageCount ?? 0;
 
+  // Keep the requested page inside the document.
+  useEffect(() => {
+    if (pdf && (pageNumber < 1 || pageNumber > pdf.numPages)) {
+      onPageChange(Math.min(Math.max(1, pageNumber), pdf.numPages));
+    }
+  }, [pdf, pageNumber, onPageChange]);
+
   if (error) {
     return (
       <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700">
@@ -108,7 +125,7 @@ export function PdfViewer({ id }: { id: string }) {
         <h2 className="truncate text-xl font-semibold">{info?.originalName ?? "Loading…"}</h2>
         <div className="flex items-center gap-3 text-sm">
           <button
-            onClick={() => setPageNumber((n) => n - 1)}
+            onClick={() => onPageChange(pageNumber - 1)}
             disabled={!pdf || pageNumber <= 1}
             className="rounded-md border px-3 py-1 disabled:opacity-40"
           >
@@ -118,7 +135,7 @@ export function PdfViewer({ id }: { id: string }) {
             Page {pageNumber} / {pageCount || "…"}
           </span>
           <button
-            onClick={() => setPageNumber((n) => n + 1)}
+            onClick={() => onPageChange(pageNumber + 1)}
             disabled={!pdf || pageNumber >= pageCount}
             className="rounded-md border px-3 py-1 disabled:opacity-40"
           >

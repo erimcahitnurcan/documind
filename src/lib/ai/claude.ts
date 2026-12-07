@@ -34,7 +34,7 @@ export function createClaudeProvider(config: { apiKey?: string; model: string })
     model: config.model,
     maxPromptChars: MAX_PROMPT_CHARS,
 
-    async generate({ system, prompt, maxOutputTokens, signal }) {
+    async generate({ system, history = [], prompt, maxOutputTokens, signal }) {
       let message: Anthropic.Beta.BetaMessage;
       try {
         // Streaming avoids HTTP timeouts on long answers; finalMessage()
@@ -44,7 +44,7 @@ export function createClaudeProvider(config: { apiKey?: string; model: string })
             model: config.model,
             max_tokens: maxOutputTokens + THINKING_HEADROOM_TOKENS,
             system,
-            messages: [{ role: "user", content: prompt }],
+            messages: [...history, { role: "user", content: prompt }],
             // Thinking is adaptive by default on current models; effort
             // trades answer depth against time and cost.
             output_config: { effort: "medium" },

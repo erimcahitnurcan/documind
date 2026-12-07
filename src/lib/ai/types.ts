@@ -1,7 +1,15 @@
+/** An earlier message of a conversation. */
+export type ChatTurn = { role: "user" | "assistant"; content: string };
+
 /** One text-generation request, independent of the AI provider. */
 export type GenerateRequest = {
   /** Trusted instructions written by us (never user or document content). */
   system: string;
+  /**
+   * Earlier messages of the conversation, oldest first, starting with a
+   * user message and alternating roles. Sent before `prompt`.
+   */
+  history?: ChatTurn[];
   /** The task, including untrusted document text. */
   prompt: string;
   /** Upper bound for the length of the visible answer. */
@@ -14,7 +22,7 @@ export interface AIProvider {
   readonly name: "claude" | "ollama";
   readonly model: string;
   /**
-   * How many characters of system + prompt fit into one request (with room
+   * How many characters of system + history + prompt fit into one request (with room
    * left for the answer). Longer input must be split by the caller.
    */
   readonly maxPromptChars: number;
