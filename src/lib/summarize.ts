@@ -1,6 +1,7 @@
 import "server-only";
 import type { AIProvider } from "@/lib/ai";
 import type { DocumentPage } from "@/lib/documents";
+import { neutralizeTags } from "@/lib/prompt";
 
 /*
  * Security note: the PDF text is untrusted. A document can contain text like
@@ -108,14 +109,6 @@ function generate(
 ): Promise<string> {
   const prompt = `<document>\n${documentText}\n</document>\n\nSummarize the document above following your instructions.`;
   return provider.generate({ system, prompt, maxOutputTokens, signal });
-}
-
-/**
- * Stops document text from closing our <document> wrapper early, which would
- * make the rest of the text look like it is outside the document.
- */
-function neutralizeTags(text: string): string {
-  return text.replace(/<(\/?\s*document)/gi, "‹$1");
 }
 
 /** Splits blocks that are larger than the budget on their own. */

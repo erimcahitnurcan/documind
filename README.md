@@ -4,7 +4,7 @@ Upload PDFs, preview them, get summaries, and chat with your documents —
 with page-level source citations. Works with the Claude API or fully local
 models via Ollama.
 
-> Status: 🚧 Phase 4 — AI summaries
+> Status: 🚧 Phase 5 — Chat with your PDF
 
 ## Features
 
@@ -12,8 +12,10 @@ models via Ollama.
 - [x] Document library: list and delete uploaded PDFs, with page counts
 - [x] Document preview: page-by-page rendering with PDF.js
 - [x] AI summaries with page references (Claude or local Ollama), cached per document
-- [ ] Chat with your PDF
-- [ ] RAG with page-level source citations
+- [x] Chat with your PDF: answers only from the document, with clickable page
+      citations that open the cited page; history saved per document
+- [x] Keyword retrieval (SQLite FTS5 / BM25) to pick the relevant pages
+- [ ] Semantic search with embeddings (RAG)
 
 ## Tech Stack
 
@@ -63,6 +65,19 @@ Documents too long for one request are split into parts: each part is
 summarized, then the notes are combined. Very long documents are rejected
 up front instead of being silently truncated.
 
+### How chat works
+1. Page text is extracted once at upload and indexed with SQLite FTS5.
+2. For each question, DocuMind picks the pages to send: the whole document
+   if it fits the model's context, otherwise the pages that best match the
+   question's keywords (BM25 ranking), otherwise the first pages.
+3. The model answers only from those pages and cites them as `(p. 3)`.
+4. Citations are checked in code: only pages that were actually sent to the
+   model become clickable links in the UI.
+
+Keyword search does not understand meaning ("birds" does not match "bird",
+and a Turkish question does not match English text). Semantic search with
+embeddings is planned as the next step.
+
 Uploaded files and the SQLite database are stored in `./data/` (git-ignored).
 Paths and the upload size limit are configurable via `DATABASE_PATH`,
 `UPLOAD_DIR` and `MAX_UPLOAD_MB`.
@@ -79,6 +94,9 @@ Paths and the upload size limit are configurable via `DATABASE_PATH`,
 | `DELETE` | `/api/documents/{id}`         | Delete a document and its file                      |
 | `GET`    | `/api/documents/{id}/summary` | Cached AI summary, or `null`                        |
 | `POST`   | `/api/documents/{id}/summary` | Generate (or regenerate) the AI summary             |
+| `GET`    | `/api/documents/{id}/chat`    | Chat history, oldest first                          |
+| `POST`   | `/api/documents/{id}/chat`    | Ask a question: JSON `{ "question": "..." }`        |
+| `DELETE` | `/api/documents/{id}/chat`    | Clear the chat history                              |
 
 Example upload:
 ```bash
@@ -101,7 +119,7 @@ curl -F "file=@my-document.pdf" http://localhost:3000/api/documents
 src/
 ├── app/
 │   ├── api/          # Backend route handlers (health, documents)
-│   ├── documents/    # Document page: summary + preview (/documents/{id})
+│   ├── documents/    # Document page: preview, summary, chat (/documents/{id})
 │   └── page.tsx      # Document library page
 ├── components/       # UI components
 └── lib/
@@ -114,6 +132,11 @@ src/
     ├── ai/           # AIProvider interface: Claude (SDK) and Ollama (HTTP)
     ├── summarize.ts  # Prompts and long-document splitting for summaries
     ├── summaries.ts  # Summary cache queries
+    ├── retrieval.ts  # Page selection for questions (FTS5 / BM25)
+    ├── chat.ts       # Chat prompt, history and citation checks
+    ├── chat-messages.ts # Chat history queries
+    ├── citations.ts  # Page reference parsing (shared with the browser)
+    ├── prompt.ts     # Shared prompt helpers
     └── env.ts        # Validated environment config
 ```
 
@@ -141,8 +164,13 @@ src/
   data, and its answer is displayed as plain text only (no HTML or Markdown,
   so no links or remote images that could leak data). AI provider errors are
   logged on the server; users only see safe, generic messages.
-- Only one summary per document can run at a time, and the number of AI calls
-  per summary is capped, to bound time and API cost.
+- Chat answers cite pages, and the server keeps only citations of pages that
+  were really sent to the model, so the UI never links to an invented page.
+- Questions are passed to FTS5 only as quoted words, never as raw query
+  syntax. The chat endpoint accepts only JSON bodies up to 16 KB with a
+  validated question (max. 2000 characters).
+- Only one summary and one chat answer per document can run at a time, and
+  the number of AI calls per summary is capped, to bound time and API cost.
 
 > ⚠️ **No authentication yet.** DocuMind currently runs as a local, single-user
 > app. Do not expose it to the internet: anyone who can reach it can upload,

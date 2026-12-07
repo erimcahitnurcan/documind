@@ -5,6 +5,7 @@ import { AIProviderError, type AIProvider } from "@/lib/ai/types";
 // Local models on a laptop CPU can be slow, especially on the first call
 // while the model is loaded into memory.
 const TIMEOUT_MS = 5 * 60 * 1000;
+const RETRY_DELAY_MS = 1000;
 
 // Only the fields we use; anything unexpected fails validation.
 const chatResponseSchema = z.object({
@@ -34,27 +35,38 @@ export function createOllamaProvider(config: {
     maxPromptChars:
       (config.numCtx - OLLAMA_MAX_OUTPUT_TOKENS - TEMPLATE_OVERHEAD_TOKENS) * CHARS_PER_TOKEN,
 
-    async generate({ system, prompt, maxOutputTokens, signal }) {
+    async generate({ system, history = [], prompt, maxOutputTokens, signal }) {
       const timeout = AbortSignal.timeout(TIMEOUT_MS);
+      const requestInit: RequestInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: config.model,
+          messages: [
+            { role: "system", content: system },
+            ...history,
+            { role: "user", content: prompt },
+          ],
+          stream: false,
+          options: {
+            num_ctx: config.numCtx,
+            num_predict: Math.min(maxOutputTokens, OLLAMA_MAX_OUTPUT_TOKENS),
+          },
+        }),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      };
+
       let response: Response;
       try {
-        response = await fetch(chatUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: config.model,
-            messages: [
-              { role: "system", content: system },
-              { role: "user", content: prompt },
-            ],
-            stream: false,
-            options: {
-              num_ctx: config.numCtx,
-              num_predict: Math.min(maxOutputTokens, OLLAMA_MAX_OUTPUT_TOKENS),
-            },
-          }),
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-        });
+        response = await fetch(chatUrl, requestInit);
+        // Ollama's model process can crash while loading a model (e.g. a GPU
+        // driver error) and answers 5xx; the next attempt usually succeeds.
+        if (response.status >= 500) {
+          const detail = await response.text().catch(() => "");
+          console.warn(`Ollama returned ${response.status}, retrying once:`, detail.slice(0, 300));
+          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+          response = await fetch(chatUrl, requestInit);
+        }
       } catch (error) {
         if (signal?.aborted) throw error; // cancelled by the caller
         if (timeout.aborted) {
