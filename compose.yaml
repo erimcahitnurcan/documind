@@ -1,0 +1,69 @@
+# DocuMind with a bundled Ollama server: `docker compose up -d`
+# First start downloads the AI models (about 6 GB) before the app starts.
+#
+# Optional settings are read from the shell or a git-ignored `.env` file next
+# to this file, e.g. AI_PROVIDER=claude and ANTHROPIC_API_KEY=... .
+# Never put real keys in this file.
+
+services:
+  app:
+    build: .
+    image: documind:latest
+    ports:
+      # Bound to localhost only: DocuMind has no login, so do not expose it
+      # on your network without putting authentication in front of it.
+      - "127.0.0.1:${PORT:-3000}:3000"
+    environment:
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL-bge-m3}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+    volumes:
+      - documind-data:/app/data
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.19
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    # NVIDIA GPU (needs the NVIDIA Container Toolkit; on Windows, WSL 2):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # One-off job: downloads the models into the shared volume, then exits.
+  # Already downloaded models are skipped, so later starts are fast.
+  ollama-pull:
+    image: ollama/ollama:0.40.19
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL-bge-m3}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - ollama pull "$$OLLAMA_MODEL" && if [ -n "$$EMBEDDING_MODEL" ]; then ollama pull "$$EMBEDDING_MODEL"; fi
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  documind-data:
+  ollama-models:

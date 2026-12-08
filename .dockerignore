@@ -1,0 +1,17 @@
+# Keep the build context small and free of secrets and local data.
+.git
+.github
+node_modules
+.next
+coverage
+data
+*.tsbuildinfo
+npm-debug.log*
+
+# Secrets and local config must never end up in an image layer.
+.env*
+!.env.example
+
+Dockerfile
+.dockerignore
+compose.yaml
