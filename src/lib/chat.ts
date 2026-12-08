@@ -55,7 +55,13 @@ export async function answerQuestion(input: {
     documentBudget = provider.maxPromptChars - fixedChars;
   }
 
-  const retrieval = retrievePages(documentId, pages, question, documentBudget);
+  const retrieval = await retrievePages({
+    documentId,
+    pages,
+    question,
+    maxChars: documentBudget,
+    signal,
+  });
   const scope =
     retrieval.strategy === "whole-document"
       ? "This is the complete document."

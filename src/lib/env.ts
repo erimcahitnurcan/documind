@@ -22,6 +22,9 @@ const envSchema = z
     // Context window in tokens. Ollama's own default is small and silently
     // cuts off long prompts, so set it explicitly. More context = more RAM.
     OLLAMA_NUM_CTX: z.coerce.number().int().min(2048).max(131072).default(8192),
+    // Embedding model for semantic search, always run by Ollama (Claude has
+    // no embeddings API). Empty string disables semantic search.
+    EMBEDDING_MODEL: z.string().trim().default("bge-m3"),
 
     // Storage
     DATABASE_PATH: z.string().trim().default("./data/documind.db"),

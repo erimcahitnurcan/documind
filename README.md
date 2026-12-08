@@ -4,7 +4,7 @@ Upload PDFs, preview them, get summaries, and chat with your documents —
 with page-level source citations. Works with the Claude API or fully local
 models via Ollama.
 
-> Status: 🚧 Phase 5 — Chat with your PDF
+> Status: 🚧 Phase 6 — Semantic search (RAG)
 
 ## Features
 
@@ -14,8 +14,8 @@ models via Ollama.
 - [x] AI summaries with page references (Claude or local Ollama), cached per document
 - [x] Chat with your PDF: answers only from the document, with clickable page
       citations that open the cited page; history saved per document
-- [x] Keyword retrieval (SQLite FTS5 / BM25) to pick the relevant pages
-- [ ] Semantic search with embeddings (RAG)
+- [x] Hybrid retrieval (RAG): multilingual embeddings + SQLite FTS5 keyword
+      search, merged with Reciprocal Rank Fusion
 
 ## Tech Stack
 
@@ -25,13 +25,14 @@ models via Ollama.
 - **Database:** SQLite
 - **PDF:** PDF.js
 - **AI:** Provider abstraction — Claude API or local Ollama
-- **Planned:** RAG with embeddings, vector retrieval, page-level citations
+- **Retrieval:** Ollama embeddings (`bge-m3`) + SQLite FTS5, page-level citations
 
 ## Getting Started
 
 ### Prerequisites
 - Node.js 20+ (22/24 LTS recommended)
-- Optional: [Ollama](https://ollama.com) for local models
+- [Ollama](https://ollama.com) for local models and for semantic search:
+  `ollama pull llama3.1` and `ollama pull bge-m3`
 
 ### Setup
 ```bash
@@ -66,17 +67,48 @@ summarized, then the notes are combined. Very long documents are rejected
 up front instead of being silently truncated.
 
 ### How chat works
-1. Page text is extracted once at upload and indexed with SQLite FTS5.
+1. At upload, page text is extracted and indexed with SQLite FTS5. After the
+   response is sent, each page is split into overlapping ~800-character
+   chunks, which are embedded with Ollama (`EMBEDDING_MODEL`, default
+   `bge-m3`) and stored in SQLite.
 2. For each question, DocuMind picks the pages to send: the whole document
-   if it fits the model's context, otherwise the pages that best match the
-   question's keywords (BM25 ranking), otherwise the first pages.
+   if it fits the model's context; otherwise pages ranked by **hybrid
+   search**: semantic similarity of the question to each chunk (a page
+   scores as its best chunk), merged with keyword matches (pages containing
+   all words of the question, BM25-ranked) by Reciprocal Rank Fusion.
 3. The model answers only from those pages and cites them as `(p. 3)`.
 4. Citations are checked in code: only pages that were actually sent to the
    model become clickable links in the UI.
 
-Keyword search does not understand meaning ("birds" does not match "bird",
-and a Turkish question does not match English text). Semantic search with
-embeddings is planned as the next step.
+If embeddings are unavailable (Ollama stopped, model not pulled, indexing
+not finished yet), retrieval falls back to keyword search, so chat keeps
+working. Documents uploaded before semantic search existed, or indexed with
+a different embedding model, are (re)indexed on their first question.
+Embeddings always run on Ollama, also with `AI_PROVIDER=claude`, because
+the Claude API has no embeddings endpoint.
+
+### Retrieval quality
+Measured on a 12-page test document (a town services handbook) with 60
+questions: for each page, an English question using the document's words,
+an English paraphrase without them, a German and a Turkish question, and a
+query with an exact term (e.g. a bus line, phone number or address). The
+score counts questions whose page was among the top 2 results.
+
+| Method                            | EN words | EN paraphrase | German | Turkish | Exact term | Total     |
+| --------------------------------- | -------- | ------------- | ------ | ------- | ---------- | --------- |
+| Keyword only (FTS5 / BM25)        | 12       | 5             | 1      | 1       | 12         | 31/60     |
+| Semantic only, `nomic-embed-text` | 12       | 12            | 6      | 5       | 8          | 43/60     |
+| Semantic only, `bge-m3`           | 12       | 12            | 12     | 12      | 9          | 57/60     |
+| Hybrid, `nomic-embed-text`        | 12       | 12            | 6      | 5       | 12         | 47/60     |
+| **Hybrid, `bge-m3` (default)**    | **12**   | **12**        | **12** | **12**  | **12**     | **60/60** |
+
+A first version fused semantic ranking with an OR keyword search (any word
+of the question). That scored *worse* than semantic search alone (41/60 with
+`nomic-embed-text`): single common words pulled in unrelated pages. The
+keyword side now only contributes pages containing all words of the
+question. This is a small, synthetic test, not a benchmark. On a laptop CPU,
+`bge-m3` indexes about 4x slower than `nomic-embed-text` (about 23 s vs 5 s
+for 48 chunks); indexing runs in the background after upload.
 
 Uploaded files and the SQLite database are stored in `./data/` (git-ignored).
 Paths and the upload size limit are configurable via `DATABASE_PATH`,
@@ -129,10 +161,12 @@ src/
     ├── upload.ts     # PDF signature check, file name sanitizing
     ├── pdf.ts        # PDF parsing with PDF.js (page count, page text)
     ├── document-text.ts # Stored page text, extracted on demand for old uploads
-    ├── ai/           # AIProvider interface: Claude (SDK) and Ollama (HTTP)
+    ├── ai/           # AIProvider (Claude SDK, Ollama HTTP) and Ollama embeddings
     ├── summarize.ts  # Prompts and long-document splitting for summaries
     ├── summaries.ts  # Summary cache queries
-    ├── retrieval.ts  # Page selection for questions (FTS5 / BM25)
+    ├── retrieval.ts  # Hybrid page selection: embeddings + FTS5, fused with RRF
+    ├── chunking.ts   # Splits pages into overlapping chunks for embeddings
+    ├── semantic-index.ts # Stores chunk embeddings, ranks pages by similarity
     ├── chat.ts       # Chat prompt, history and citation checks
     ├── chat-messages.ts # Chat history queries
     ├── citations.ts  # Page reference parsing (shared with the browser)

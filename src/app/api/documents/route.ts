@@ -1,9 +1,10 @@
-import { NextResponse, connection } from "next/server";
+import { NextResponse, after, connection } from "next/server";
 import { randomUUID } from "node:crypto";
 import { getEnv } from "@/lib/env";
 import { createDocument, listDocuments } from "@/lib/documents";
 import { deleteFile, saveFile } from "@/lib/storage";
 import { parsePdf, type ParsedPdf } from "@/lib/pdf";
+import { indexDocument } from "@/lib/semantic-index";
 import { isPdf, sanitizeFileName } from "@/lib/upload";
 
 // Extra room for multipart boundaries and headers around the file itself.
@@ -74,6 +75,13 @@ export async function POST(request: Request) {
       pageCount: parsed.pageCount,
       pages: parsed.pages,
     });
+    // Build the semantic search index after the response is sent, so the
+    // upload stays fast. Questions fall back to keyword search until it is done.
+    after(() =>
+      indexDocument(id, parsed.pages.map((text, i) => ({ pageNumber: i + 1, text }))).catch(
+        (error: unknown) => console.error(`Indexing failed for document ${id}:`, error),
+      ),
+    );
     return NextResponse.json({ document }, { status: 201 });
   } catch (error) {
     // Keep disk and database consistent: remove the file if the insert failed.
