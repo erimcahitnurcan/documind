@@ -1,8 +1,9 @@
 import { NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { AIProviderError, getAIProvider } from "@/lib/ai";
-import { answerQuestion } from "@/lib/chat";
+import { answerQuestion, type ChatAnswer } from "@/lib/chat";
 import { clearMessages, listMessages, saveExchange } from "@/lib/chat-messages";
+import { CHAT_STREAM_CONTENT_TYPE, type ChatStreamEvent } from "@/lib/chat-stream";
 import { getDocumentPages } from "@/lib/document-text";
 import { getDocumentRow, isValidDocumentId } from "@/lib/documents";
 
@@ -30,7 +31,11 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/documents/[
   return NextResponse.json({ messages: listMessages(id) });
 }
 
-/** POST /api/documents/:id/chat — ask a question: JSON body { "question": "..." }. */
+/**
+ * POST /api/documents/:id/chat — ask a question: JSON body { "question": "..." }.
+ * With `Accept: application/x-ndjson` the answer is streamed as it is
+ * generated (see chat-stream.ts); otherwise one JSON response is returned.
+ */
 export async function POST(request: Request, ctx: RouteContext<"/api/documents/[id]/chat">) {
   const { id } = await ctx.params;
   if (!isValidDocumentId(id)) return errorResponse(400, "Invalid document id");
@@ -62,6 +67,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/documents/[
     return errorResponse(409, "Another question about this document is still being answered");
   }
   inProgress.add(id);
+  let streaming = false;
 
   try {
     const pages = await getDocumentPages(row);
@@ -77,32 +83,112 @@ export async function POST(request: Request, ctx: RouteContext<"/api/documents/[
     }
 
     const provider = getAIProvider();
-    const answer = await answerQuestion({
-      documentId: id,
-      pages,
-      question,
-      previousMessages: listMessages(id),
-      provider,
-      signal: request.signal,
-    });
-    const messages = saveExchange(id, question, {
-      content: answer.content,
-      citations: answer.citations,
-      provider: provider.name,
-      model: provider.model,
-    });
-    return NextResponse.json({ messages, strategy: answer.strategy }, { status: 201 });
+    const ask = (signal: AbortSignal, onText?: (delta: string) => void) =>
+      answerQuestion({
+        documentId: id,
+        pages,
+        question,
+        previousMessages: listMessages(id),
+        provider,
+        signal,
+        onText,
+      });
+    const save = (answer: ChatAnswer) =>
+      saveExchange(id, question, {
+        content: answer.content,
+        citations: answer.citations,
+        provider: provider.name,
+        model: provider.model,
+      });
+
+    if (request.headers.get("accept")?.includes(CHAT_STREAM_CONTENT_TYPE)) {
+      // From here on the stream owns the lock and releases it when it ends.
+      streaming = true;
+      return streamAnswer(id, request.signal, async (signal, send) => {
+        const answer = await ask(signal, (text) => send({ type: "delta", text }));
+        send({ type: "done", messages: save(answer), strategy: answer.strategy });
+      });
+    }
+
+    const answer = await ask(request.signal);
+    return NextResponse.json({ messages: save(answer), strategy: answer.strategy }, { status: 201 });
   } catch (error) {
     if (error instanceof AIProviderError) {
-      const cause = error.cause instanceof Error ? error.cause.message : error.cause;
-      console.error(`Chat failed for document ${id}: ${error.message}`, cause ?? "");
+      logAIError(id, error);
       return errorResponse(error.status, error.message);
     }
     if (request.signal.aborted) return errorResponse(499, "Request cancelled");
     throw error;
   } finally {
-    inProgress.delete(id);
+    if (!streaming) inProgress.delete(id);
   }
+}
+
+/**
+ * Runs `work` while streaming its events as NDJSON. Errors after this point
+ * cannot change the HTTP status any more, so they are sent as an "error"
+ * event. Nothing is saved unless the answer completes.
+ */
+function streamAnswer(
+  id: string,
+  requestSignal: AbortSignal,
+  work: (signal: AbortSignal, send: (event: ChatStreamEvent) => void) => Promise<void>,
+): Response {
+  const encoder = new TextEncoder();
+  // Stops the AI request when the client disconnects or presses Stop.
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([requestSignal, cancelled.signal]);
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: ChatStreamEvent) => {
+        if (signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        } catch {
+          // The stream was closed by the client.
+        }
+      };
+      try {
+        await work(signal, send);
+      } catch (error) {
+        if (signal.aborted) {
+          // Cancelled: nothing to report, the partial answer is not saved.
+        } else if (error instanceof AIProviderError) {
+          logAIError(id, error);
+          send({ type: "error", error: error.message, status: error.status });
+        } else {
+          console.error(`Chat failed for document ${id}:`, error);
+          send({ type: "error", error: "Something went wrong while answering.", status: 500 });
+        }
+      } finally {
+        inProgress.delete(id);
+        try {
+          controller.close();
+        } catch {
+          // Already closed.
+        }
+      }
+    },
+    cancel() {
+      cancelled.abort();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": `${CHAT_STREAM_CONTENT_TYPE}; charset=utf-8`,
+      // no-transform: compression would buffer the small pieces.
+      "Cache-Control": "no-store, no-transform",
+      // Tells nginx-style reverse proxies not to buffer the stream.
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+function logAIError(id: string, error: AIProviderError) {
+  const cause = error.cause instanceof Error ? error.cause.message : error.cause;
+  console.error(`Chat failed for document ${id}: ${error.message}`, cause ?? "");
 }
 
 /** DELETE /api/documents/:id/chat — clear the chat history. */

@@ -34,7 +34,7 @@ export function createClaudeProvider(config: { apiKey?: string; model: string })
     model: config.model,
     maxPromptChars: MAX_PROMPT_CHARS,
 
-    async generate({ system, history = [], prompt, maxOutputTokens, signal }) {
+    async generate({ system, history = [], prompt, maxOutputTokens, signal, onText }) {
       let message: Anthropic.Beta.BetaMessage;
       try {
         // Streaming avoids HTTP timeouts on long answers; finalMessage()
@@ -55,6 +55,10 @@ export function createClaudeProvider(config: { apiKey?: string; model: string })
           },
           { signal },
         );
+        // Only answer text is forwarded, never thinking. With server-side
+        // fallbacks, text that was already streamed stays valid: a switch to
+        // the fallback model continues the same answer on the same stream.
+        if (onText) stream.on("text", (delta) => onText(delta));
         message = await stream.finalMessage();
       } catch (error) {
         throw toProviderError(error);

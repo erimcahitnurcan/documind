@@ -1,16 +1,20 @@
 import "server-only";
 import { z } from "zod";
 import { AIProviderError, type AIProvider } from "@/lib/ai/types";
+import { readLines } from "@/lib/ndjson";
 
 // Local models on a laptop CPU can be slow, especially on the first call
 // while the model is loaded into memory.
 const TIMEOUT_MS = 5 * 60 * 1000;
 const RETRY_DELAY_MS = 1000;
 
-// Only the fields we use; anything unexpected fails validation.
-const chatResponseSchema = z.object({
-  message: z.object({ content: z.string() }),
+// One line of Ollama's streamed answer (NDJSON). Only the fields we use;
+// anything unexpected fails validation.
+const chatChunkSchema = z.object({
+  message: z.object({ content: z.string() }).optional(),
+  done: z.boolean().optional(),
   done_reason: z.string().optional(),
+  error: z.string().optional(),
 });
 
 // Conservative estimate for mixed-language text; real tokenizers vary.
@@ -35,7 +39,7 @@ export function createOllamaProvider(config: {
     maxPromptChars:
       (config.numCtx - OLLAMA_MAX_OUTPUT_TOKENS - TEMPLATE_OVERHEAD_TOKENS) * CHARS_PER_TOKEN,
 
-    async generate({ system, history = [], prompt, maxOutputTokens, signal }) {
+    async generate({ system, history = [], prompt, maxOutputTokens, signal, onText }) {
       const timeout = AbortSignal.timeout(TIMEOUT_MS);
       const requestInit: RequestInit = {
         method: "POST",
@@ -47,7 +51,8 @@ export function createOllamaProvider(config: {
             ...history,
             { role: "user", content: prompt },
           ],
-          stream: false,
+          // Always streamed: lets callers show the answer while it is written.
+          stream: true,
           options: {
             num_ctx: config.numCtx,
             num_predict: Math.min(maxOutputTokens, OLLAMA_MAX_OUTPUT_TOKENS),
@@ -95,17 +100,51 @@ export function createOllamaProvider(config: {
         );
       }
 
-      const parsed = chatResponseSchema.safeParse(await response.json().catch(() => null));
-      if (!parsed.success) {
-        throw new AIProviderError("Ollama returned an unexpected response.", 502, {
-          cause: parsed.error,
-        });
+      let content = "";
+      let finished = false;
+      let doneReason: string | undefined;
+      try {
+        for await (const line of readLines(response.body!)) {
+          const parsed = chatChunkSchema.safeParse(JSON.parse(line));
+          if (!parsed.success) {
+            throw new AIProviderError("Ollama returned an unexpected response.", 502, {
+              cause: parsed.error,
+            });
+          }
+          const chunk = parsed.data;
+          // Errors after the stream started (e.g. the model process crashed).
+          if (chunk.error) {
+            throw new AIProviderError("Ollama stopped while answering.", 502, {
+              cause: new Error(chunk.error.slice(0, 500)),
+            });
+          }
+          const delta = chunk.message?.content ?? "";
+          if (delta) {
+            content += delta;
+            onText?.(delta);
+          }
+          if (chunk.done) {
+            finished = true;
+            doneReason = chunk.done_reason;
+            break;
+          }
+        }
+      } catch (error) {
+        if (error instanceof AIProviderError || signal?.aborted) throw error;
+        if (timeout.aborted) {
+          throw new AIProviderError("Ollama took too long to answer.", 504, { cause: error });
+        }
+        throw new AIProviderError("Ollama returned an unexpected response.", 502, { cause: error });
       }
-      if (parsed.data.done_reason === "length") {
+
+      if (!finished) {
+        throw new AIProviderError("Ollama's answer ended unexpectedly.", 502);
+      }
+      if (doneReason === "length") {
         throw new AIProviderError("The AI answer was cut off because it was too long.");
       }
 
-      const text = parsed.data.message.content.trim();
+      const text = content.trim();
       if (!text) throw new AIProviderError("The AI model returned an empty answer.");
       return text;
     },

@@ -44,8 +44,10 @@ export async function answerQuestion(input: {
   previousMessages: ChatMessage[];
   provider: AIProvider;
   signal?: AbortSignal;
+  /** Receives the answer piece by piece while it is generated. */
+  onText?: (delta: string) => void;
 }): Promise<ChatAnswer> {
-  const { documentId, pages, question, previousMessages, provider, signal } = input;
+  const { documentId, pages, question, previousMessages, provider, signal, onText } = input;
   const fixedChars = SYSTEM.length + question.length + PROMPT_WRAPPER_CHARS;
 
   let history = selectHistory(previousMessages, (provider.maxPromptChars - fixedChars) * MAX_HISTORY_SHARE);
@@ -74,6 +76,7 @@ export async function answerQuestion(input: {
     prompt,
     maxOutputTokens: ANSWER_OUTPUT_TOKENS,
     signal,
+    onText,
   });
 
   const sentPages = new Set(retrieval.pages.map((page) => page.pageNumber));
