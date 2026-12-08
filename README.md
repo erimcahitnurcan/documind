@@ -20,6 +20,7 @@ models via Ollama.
 - [x] Hybrid retrieval (RAG): multilingual embeddings + SQLite FTS5 keyword
       search, merged with Reciprocal Rank Fusion
 - [x] Automated tests (Vitest) and CI on every push and pull request
+- [x] Docker image and Compose setup with a bundled Ollama server
 
 ## Tech Stack
 
@@ -31,10 +32,13 @@ models via Ollama.
 - **AI:** Provider abstraction — Claude API or local Ollama
 - **Retrieval:** Ollama embeddings (`bge-m3`) + SQLite FTS5, page-level citations
 - **Testing:** Vitest, GitHub Actions
+- **Deployment:** Docker (multi-stage, Next.js standalone), Docker Compose
 
 ## Getting Started
 
 ### Prerequisites
+Either Docker (see [Run with Docker](#run-with-docker)), or:
+
 - Node.js 22.12+ (24 LTS recommended)
 - [Ollama](https://ollama.com) for local models and for semantic search:
   `ollama pull llama3.1` and `ollama pull bge-m3`
@@ -49,6 +53,30 @@ npm run dev
 ```
 
 Open http://localhost:3000. Health check: http://localhost:3000/api/health
+
+### Run with Docker
+The quickest way to try DocuMind: no Node.js or Ollama install needed.
+
+```bash
+docker compose up -d
+```
+
+Open http://localhost:3000. The first start downloads the AI models
+(`llama3.1` and `bge-m3`, about 6 GB) before the app starts; follow it with
+`docker compose logs -f ollama-pull`. Later starts reuse the downloaded models.
+
+- Data (SQLite database and uploaded PDFs) is stored in the `documind-data`
+  volume, models in `ollama-models`. `docker compose down` keeps both;
+  `docker compose down -v` deletes them.
+- To use Claude, put `AI_PROVIDER=claude` and `ANTHROPIC_API_KEY=...` in a
+  `.env` file next to `compose.yaml` (git-ignored) or in your shell.
+- The port is bound to `127.0.0.1` only: DocuMind has no login, so do not
+  expose it on a network without authentication in front of it.
+- Already running Ollama on your machine? Run only the app container:
+  `docker build -t documind . && docker run -p 127.0.0.1:3000:3000 -e OLLAMA_BASE_URL=http://host.docker.internal:11434 -v documind-data:/app/data documind`
+
+The image uses Next.js [standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output),
+runs as a non-root user and has a health check on `/api/health`.
 
 ### Environment Variables
 See [`.env.example`](.env.example). Secrets live only in `.env.local`,
@@ -169,12 +197,16 @@ Tests use [Vitest](https://vitest.dev) and live next to the code they test
   pages the model actually saw, and how chat history is trimmed.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, tests and
-the production build on every push and pull request.
+the production build on every push and pull request. A second job builds the
+Docker image and checks that the container starts, answers its health check
+and does not run as root.
 
 ## Project Structure
 
 ```
-.github/workflows/ci.yml # CI: typecheck, lint, test, build
+.github/workflows/ci.yml # CI: typecheck, lint, test, build, Docker image
+Dockerfile            # Production image (multi-stage, non-root)
+compose.yaml          # App + Ollama + one-off model download
 test/                 # Vitest setup (temp database), fake AI provider
 vitest.config.mts     # Test runner config
 src/

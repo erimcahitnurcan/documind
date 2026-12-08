@@ -28,3 +28,25 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  docker:
+    # Builds the production image and checks that the container starts and
+    # answers its health check. Models are not needed for that.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t documind:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name documind -p 127.0.0.1:3000:3000 documind:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then
+              echo; echo "container is up"; exit 0
+            fi
+            sleep 2
+          done
+          docker logs documind
+          exit 1
+      - name: Runs as non-root
+        run: test "$(docker exec documind id -u)" != "0"
