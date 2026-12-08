@@ -6,7 +6,7 @@ import type { DocumentPage } from "@/lib/documents";
  * make the rest of the text look like it is outside the document.
  */
 export function neutralizeTags(text: string): string {
-  return text.replace(/<(\/?\s*document)/gi, "‹$1");
+  return text.replace(/<(\s*\/?\s*document)/gi, "‹$1");
 }
 
 /** Formats pages for a prompt, each starting with a [Page N] marker. */
