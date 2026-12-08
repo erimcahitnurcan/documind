@@ -89,6 +89,19 @@ const MIGRATIONS: string[] = [
      created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
    );
    CREATE INDEX IF NOT EXISTS chat_messages_document ON chat_messages (document_id, id);`,
+  // 7: embeddings for semantic search. Each page is split into overlapping
+  // chunks; embedding holds the unit-length vector as raw float32 bytes.
+  // model records which embedding model made it (vectors of different
+  // models cannot be compared).
+  `CREATE TABLE IF NOT EXISTS document_chunks (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     page_number INTEGER NOT NULL,
+     text        TEXT NOT NULL,
+     embedding   BLOB NOT NULL,
+     model       TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS document_chunks_document ON document_chunks (document_id);`,
 ];
 
 /** Applies pending migrations, each in its own transaction. */
