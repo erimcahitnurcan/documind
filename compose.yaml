@@ -22,6 +22,7 @@ services:
       OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL-bge-m3}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
     volumes:
       - documind-data:/app/data
     depends_on:
