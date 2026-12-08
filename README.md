@@ -1,10 +1,13 @@
 # DocuMind – AI Document Assistant
 
+[![CI](https://github.com/erimcahitnurcan/documind/actions/workflows/ci.yml/badge.svg)](https://github.com/erimcahitnurcan/documind/actions/workflows/ci.yml)
+
 Upload PDFs, preview them, get summaries, and chat with your documents —
 with page-level source citations. Works with the Claude API or fully local
 models via Ollama.
 
-> Status: 🚧 Phase 6 — Semantic search (RAG)
+> Status: ✅ Core features complete — upload, preview, summaries, chat with
+> citations, hybrid semantic search — covered by automated tests and CI.
 
 ## Features
 
@@ -16,16 +19,18 @@ models via Ollama.
       citations that open the cited page; history saved per document
 - [x] Hybrid retrieval (RAG): multilingual embeddings + SQLite FTS5 keyword
       search, merged with Reciprocal Rank Fusion
+- [x] Automated tests (Vitest) and CI on every push and pull request
 
 ## Tech Stack
 
 - **Framework:** Next.js (App Router) + TypeScript
 - **Styling:** Tailwind CSS
 - **Backend:** Next.js Route Handlers
-- **Database:** SQLite
+- **Database:** SQLite (`better-sqlite3`), FTS5 full-text search
 - **PDF:** PDF.js
 - **AI:** Provider abstraction — Claude API or local Ollama
 - **Retrieval:** Ollama embeddings (`bge-m3`) + SQLite FTS5, page-level citations
+- **Testing:** Vitest, GitHub Actions
 
 ## Getting Started
 
@@ -36,7 +41,7 @@ models via Ollama.
 
 ### Setup
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/erimcahitnurcan/documind.git
 cd documind
 npm install
 cp .env.example .env.local   # Windows PowerShell: Copy-Item .env.example .env.local
@@ -123,7 +128,7 @@ Paths and the upload size limit are configurable via `DATABASE_PATH`,
 | `POST`   | `/api/documents`              | Upload a PDF as `multipart/form-data`, field `file` |
 | `GET`    | `/api/documents/{id}`         | Metadata of one document (name, size, page count)   |
 | `GET`    | `/api/documents/{id}/file`    | The PDF file itself (`inline`, `nosniff`)           |
-| `DELETE` | `/api/documents/{id}`         | Delete a document and its file                      |
+| `DELETE` | `/api/documents/{id}`         | Delete a document with its file, summary and chat   |
 | `GET`    | `/api/documents/{id}/summary` | Cached AI summary, or `null`                        |
 | `POST`   | `/api/documents/{id}/summary` | Generate (or regenerate) the AI summary             |
 | `GET`    | `/api/documents/{id}/chat`    | Chat history, oldest first                          |
