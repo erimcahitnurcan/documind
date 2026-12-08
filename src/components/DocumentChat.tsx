@@ -9,7 +9,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { CHAT_STREAM_CONTENT_TYPE, type ChatStreamEvent } from "@/lib/chat-stream";
 import { CITATION_PATTERN, parsePageList } from "@/lib/citations";
+import { readLines } from "@/lib/ndjson";
 
 type ChatMessage = {
   id: number;
@@ -43,8 +45,12 @@ export function DocumentChat({
   const [loaded, setLoaded] = useState(false);
   const [question, setQuestion] = useState("");
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  // The answer while it is being written; not yet checked by the server.
+  const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stoppedByUserRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -72,7 +78,7 @@ export function DocumentChat({
   // Keep the newest message in view.
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "nearest" });
-  }, [messages, pendingQuestion]);
+  }, [messages, pendingQuestion, draft]);
 
   async function ask(event?: FormEvent) {
     event?.preventDefault();
@@ -81,26 +87,56 @@ export function DocumentChat({
 
     const controller = new AbortController();
     abortRef.current = controller;
+    stoppedByUserRef.current = false;
     setPendingQuestion(text);
     setQuestion("");
+    setDraft("");
     setError(null);
+    setNotice(null);
     try {
       const response = await fetch(`/api/documents/${id}/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: CHAT_STREAM_CONTENT_TYPE },
         body: JSON.stringify({ question: text }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error(await readError(response));
-      const body = (await response.json()) as { messages: ChatMessage[] };
-      setMessages((previous) => [...previous, ...body.messages]);
+      if (!response.ok || !response.body) throw new Error(await readError(response));
+
+      let finished = false;
+      for await (const line of readLines(response.body)) {
+        const streamEvent = JSON.parse(line) as ChatStreamEvent;
+        if (streamEvent.type === "delta") {
+          setDraft((previous) => previous + streamEvent.text);
+        } else if (streamEvent.type === "done") {
+          setMessages((previous) => [...previous, ...streamEvent.messages]);
+          finished = true;
+        } else if (streamEvent.type === "error") {
+          throw new Error(streamEvent.error);
+        }
+      }
+      if (!finished) throw new Error("The answer was interrupted. Please try again.");
     } catch (e) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        // Unmounting also aborts; only a click on Stop updates the chat.
+        if (stoppedByUserRef.current) {
+          setNotice("Stopped. The partial answer was not saved.");
+          setQuestion(text);
+        }
+        return;
+      }
       setError((e as Error).message);
       setQuestion(text); // give the question back so it can be retried
     } finally {
-      if (!controller.signal.aborted) setPendingQuestion(null);
+      if (!controller.signal.aborted || stoppedByUserRef.current) {
+        setPendingQuestion(null);
+        setDraft("");
+      }
     }
+  }
+
+  function stop() {
+    stoppedByUserRef.current = true;
+    abortRef.current?.abort();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -163,7 +199,20 @@ export function DocumentChat({
         {pendingQuestion && (
           <>
             <UserBubble text={pendingQuestion} />
-            <p className="text-sm text-gray-500">Thinking… with a local model this can take a minute.</p>
+            {draft ? (
+              // Shown as plain text: page links appear once the server has
+              // checked the citations of the finished answer.
+              <p className="whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-sm leading-relaxed text-gray-800">
+                {draft.trimStart()}
+                <span className="ml-0.5 inline-block animate-pulse" aria-hidden="true">
+                  ▍
+                </span>
+              </p>
+            ) : (
+              <p className="text-sm text-gray-500">
+                Reading the document… with a local model this can take a minute.
+              </p>
+            )}
           </>
         )}
         <div ref={bottomRef} />
@@ -174,6 +223,7 @@ export function DocumentChat({
           {error}
         </p>
       )}
+      {notice && <p className="text-sm text-gray-500">{notice}</p>}
 
       <form onSubmit={ask} className="flex items-end gap-2">
         <textarea
@@ -187,13 +237,30 @@ export function DocumentChat({
           disabled={!loaded}
           className="min-h-[2.5rem] flex-1 resize-y rounded-md border px-3 py-2 text-sm"
         />
-        <button
-          type="submit"
-          disabled={!loaded || pendingQuestion !== null || !question.trim()}
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-        >
-          Send
-        </button>
+        {/* Separate keys: React must not reuse the Stop element as the submit
+            button, or the click on Stop would also submit the form. */}
+        {pendingQuestion ? (
+          <button
+            key="stop"
+            type="button"
+            onClick={(event) => {
+              event.preventDefault();
+              stop();
+            }}
+            className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100"
+          >
+            Stop
+          </button>
+        ) : (
+          <button
+            key="send"
+            type="submit"
+            disabled={!loaded || !question.trim()}
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            Send
+          </button>
+        )}
       </form>
       <p className="text-xs text-gray-400">
         AI answers can contain mistakes; check the cited pages.

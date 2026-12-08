@@ -17,6 +17,7 @@ models via Ollama.
 - [x] AI summaries with page references (Claude or local Ollama), cached per document
 - [x] Chat with your PDF: answers only from the document, with clickable page
       citations that open the cited page; history saved per document
+- [x] Streaming answers: text appears while it is generated, with a Stop button
 - [x] Hybrid retrieval (RAG): multilingual embeddings + SQLite FTS5 keyword
       search, merged with Reciprocal Rank Fusion
 - [x] Automated tests (Vitest) and CI on every push and pull request
@@ -109,9 +110,12 @@ up front instead of being silently truncated.
    search**: semantic similarity of the question to each chunk (a page
    scores as its best chunk), merged with keyword matches (pages containing
    all words of the question, BM25-ranked) by Reciprocal Rank Fusion.
-3. The model answers only from those pages and cites them as `(p. 3)`.
-4. Citations are checked in code: only pages that were actually sent to the
-   model become clickable links in the UI.
+3. The model answers only from those pages and cites them as `(p. 3)`. The
+   answer is streamed to the browser while it is generated and shown as plain
+   text; **Stop** cancels the request to the model.
+4. Citations are checked in code once the answer is complete: only pages
+   that were actually sent to the model become clickable links in the UI.
+   Only complete answers are saved; a stopped or failed answer is discarded.
 
 If embeddings are unavailable (Ollama stopped, model not pulled, indexing
 not finished yet), retrieval falls back to keyword search, so chat keeps
@@ -168,6 +172,19 @@ Example upload:
 curl -F "file=@my-document.pdf" http://localhost:3000/api/documents
 ```
 
+**Streaming answers:** send `Accept: application/x-ndjson` with the chat
+`POST` to receive the answer as newline-delimited JSON events while it is
+generated: `{"type":"delta","text":"..."}` for each piece, then
+`{"type":"done","messages":[...]}` (saved exchange) or
+`{"type":"error","error":"..."}`. Without that header the endpoint returns a
+single JSON response.
+
+```bash
+curl -N -H "Content-Type: application/json" -H "Accept: application/x-ndjson" \
+  -d '{"question":"What is this document about?"}' \
+  http://localhost:3000/api/documents/<id>/chat
+```
+
 ## Scripts
 
 | Command             | Description                      |
@@ -183,7 +200,7 @@ curl -F "file=@my-document.pdf" http://localhost:3000/api/documents
 ## Testing
 
 Tests use [Vitest](https://vitest.dev) and live next to the code they test
-(`src/lib/*.test.ts`). They need no API key, no Ollama and no network:
+(`*.test.ts` under `src/`). They need no API key, no Ollama and no network:
 
 - **Unit tests** cover pure functions: citation parsing, chunking, upload
   checks, FTS5 query building, rank fusion and prompt tag neutralizing.
@@ -195,6 +212,11 @@ Tests use [Vitest](https://vitest.dev) and live next to the code they test
   each request. They check long-document splitting, size limits, that
   injected `</document>` tags are neutralized, that citations only point to
   pages the model actually saw, and how chat history is trimmed.
+- **Streaming tests** feed the Ollama provider a fake stream (lines and
+  multi-byte characters split across chunks, errors mid-stream) and call the
+  chat route handler directly: streamed events, nothing saved on errors or
+  cancel, the AI request aborted when the client disconnects, and the
+  one-question-per-document lock.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, tests and
 the production build on every push and pull request. A second job builds the
@@ -230,6 +252,8 @@ src/
     ├── semantic-index.ts # Stores chunk embeddings, ranks pages by similarity
     ├── chat.ts       # Chat prompt, history and citation checks
     ├── chat-messages.ts # Chat history queries
+    ├── chat-stream.ts # Event types of the streamed chat answer
+    ├── ndjson.ts     # Reads newline-delimited JSON streams (server + browser)
     ├── citations.ts  # Page reference parsing (shared with the browser)
     ├── prompt.ts     # Shared prompt helpers
     ├── env.ts        # Validated environment config

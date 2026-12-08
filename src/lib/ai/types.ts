@@ -16,6 +16,12 @@ export type GenerateRequest = {
   maxOutputTokens: number;
   /** Cancels the request, e.g. when the client disconnects. */
   signal?: AbortSignal;
+  /**
+   * Called with each piece of the answer as it is generated. The pieces join
+   * to the returned text (before trimming). If generate() throws afterwards,
+   * the pieces already sent must be discarded.
+   */
+  onText?: (delta: string) => void;
 };
 
 export interface AIProvider {
