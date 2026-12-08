@@ -30,7 +30,7 @@ models via Ollama.
 ## Getting Started
 
 ### Prerequisites
-- Node.js 20+ (22/24 LTS recommended)
+- Node.js 22.12+ (24 LTS recommended)
 - [Ollama](https://ollama.com) for local models and for semantic search:
   `ollama pull llama3.1` and `ollama pull bge-m3`
 
@@ -144,10 +144,34 @@ curl -F "file=@my-document.pdf" http://localhost:3000/api/documents
 | `npm run start`     | Run the production build         |
 | `npm run lint`      | Lint with ESLint                 |
 | `npm run typecheck` | Generate route types + run `tsc` |
+| `npm test`          | Run the test suite once (Vitest) |
+| `npm run test:watch`| Re-run tests on file changes     |
+
+## Testing
+
+Tests use [Vitest](https://vitest.dev) and live next to the code they test
+(`src/lib/*.test.ts`). They need no API key, no Ollama and no network:
+
+- **Unit tests** cover pure functions: citation parsing, chunking, upload
+  checks, FTS5 query building, rank fusion and prompt tag neutralizing.
+- **Database tests** run every migration on a fresh SQLite file in a temp
+  directory (`test/setup.ts`) and check page storage, keyword retrieval and
+  that deleting a document also removes its search index, summary, chunks
+  and chat.
+- **AI flow tests** use a fake `AIProvider` (`test/helpers.ts`) that records
+  each request. They check long-document splitting, size limits, that
+  injected `</document>` tags are neutralized, that citations only point to
+  pages the model actually saw, and how chat history is trimmed.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, lint, tests and
+the production build on every push and pull request.
 
 ## Project Structure
 
 ```
+.github/workflows/ci.yml # CI: typecheck, lint, test, build
+test/                 # Vitest setup (temp database), fake AI provider
+vitest.config.mts     # Test runner config
 src/
 ├── app/
 │   ├── api/          # Backend route handlers (health, documents)
@@ -171,7 +195,8 @@ src/
     ├── chat-messages.ts # Chat history queries
     ├── citations.ts  # Page reference parsing (shared with the browser)
     ├── prompt.ts     # Shared prompt helpers
-    └── env.ts        # Validated environment config
+    ├── env.ts        # Validated environment config
+    └── *.test.ts     # Tests (Vitest)
 ```
 
 ## Security
